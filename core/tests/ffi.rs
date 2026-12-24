@@ -94,7 +94,7 @@ fn c_abi_actions_events_strings_and_persistence() {
         );
         kf_key(e.0, 0, c("a").as_ptr());
         kf_key(e.0, 0, c("b").as_ptr());
-        let undo = kf_key(e.0, 4, ptr::null());
+        let undo = kf_key(e.0, 5, ptr::null());
         assert_eq!(undo.kind, 2);
         assert_eq!(CStr::from_ptr(undo.insert).to_str().unwrap(), "ab");
         // C struct offsets, independent of target pointer width/alignment.

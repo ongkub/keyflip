@@ -34,6 +34,24 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(default.decide("w,j", "th", complete=True)[0], "convert")
 
 
+class ShorthandTests(unittest.TestCase):
+    """False conversions found in six weeks of real use."""
+    @classmethod
+    def setUpClass(cls):
+        cls.det = Detector()
+
+    def test_kept(self):
+        for run in ("ถถถถ", "พน.", "รพ.", "1โมง", "3โมง", "4พัน", "5เทอม", "5555ส", "คือ120", "vdo", "เฟส1"):
+            for complete in (False, True):
+                self.assertEqual(self.det.decide(run, None, complete)[0], "keep", (run, complete))
+
+        self.assertEqual(self.det.decide("29ก็", None)[0], "keep")
+
+    def test_still_converted(self):
+        for run in ("ยฟเำ", "ดฟแำ", "c]h;", "vpkd", "8iy["):
+            self.assertEqual(self.det.decide(run, None, True)[0], "convert", run)
+
+
 class FileExtensionTests(unittest.TestCase):
     def test_extensions_protected_thai_sara_ai_not(self):
         from detect import is_file_extension

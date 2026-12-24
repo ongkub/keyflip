@@ -115,6 +115,32 @@ pub fn neutral_candidate_ok(s: &str, keymap: &Keymap) -> bool {
         && thai_orthography_ok(&keymap.to_thai(s))
 }
 
+/// Words that are real as typed although the models prefer the other layout.
+/// Same list as `KEEP_WORDS` in detector/detect.py (keep them in sync).
+pub const KEEP_WORDS: &[&str] = &["vdo", "เฟส"];
+
+/// Correct Thai that looks like English on the wrong layout: laughing (ถถถ is 555)
+/// and dotted abbreviations (พน. รพ. ก.ค.).
+pub fn thai_shorthand(s: &str) -> bool {
+    static ABBREVIATION: OnceLock<Regex> = OnceLock::new();
+    (s.chars().count() >= 3 && s.chars().all(|c| c == 'ถ'))
+        || ABBREVIATION
+            .get_or_init(|| Regex::new(r"\A(?:[ก-ฮ]{1,4}\.)+[ก-ฮ]{0,3}\z").unwrap())
+            .is_match(s)
+}
+
+/// The part of a Thai run to judge. ASCII digits cannot come from the Thai layout's number row,
+/// so in "3โมง" only "โมง" says anything about the layout. Thai digits/฿ right after
+/// ASCII digits are a wrong-layout symbol ("100๔" = "100%"): those runs are judged whole.
+fn thai_evidence(run: &str) -> String {
+    let rest: String = run.chars().filter(|c| !c.is_ascii_digit()).collect();
+    if rest.chars().all(|c| matches!(c, '๐'..='๙' | '฿')) {
+        run.to_owned()
+    } else {
+        rest
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Decision {
     pub convert: bool,
@@ -173,23 +199,33 @@ impl Detector {
         if source == Lang::En && is_file_extension(run) {
             return decision; // ".pdf" after Thai text is a file name, not Thai typed on ABC
         }
+        let evidence = if source == Lang::Th {
+            thai_evidence(run)
+        } else {
+            run.to_owned()
+        };
+        if KEEP_WORDS.contains(&evidence.to_lowercase().as_str())
+            || (source == Lang::Th && thai_shorthand(run))
+        {
+            return decision;
+        }
         let len = run.chars().count();
         if !complete && self.config.max_check_len.is_some_and(|max| len > max) {
             return decision;
         }
         let target_text = if target == Lang::En {
-            decision.candidate.to_lowercase()
+            self.keymap.to_english(&evidence).to_lowercase()
         } else {
             decision.candidate.clone()
         };
         let source_text = if source == Lang::En {
             run.to_lowercase()
         } else {
-            run.to_owned()
+            evidence.clone()
         };
         let mut score = (self.model(target).logprob(&target_text, complete)
             - self.model(source).logprob(&source_text, complete))
-            / len.max(1) as f64;
+            / evidence.chars().count().max(1) as f64;
         let mut threshold = if complete {
             self.config.final_threshold
         } else {
@@ -201,7 +237,7 @@ impl Detector {
             threshold += self.config.ctx_delta;
         }
         let thai_side = if source == Lang::Th {
-            run
+            &evidence
         } else {
             &decision.candidate
         };
@@ -245,6 +281,20 @@ mod tests {
         for s in ["้", "ะก", "ก้่", "a้", "a ", "ก  "] {
             assert!(!thai_orthography_ok(s), "{s:?}");
         }
+    }
+    #[test]
+    fn thai_shorthand_and_mixed_digits() {
+        for s in ["ถถถ", "ถถถถถ", "พน.", "รพ.", "ก.ค.", "พ.ศ"] {
+            assert!(thai_shorthand(s), "{s:?}");
+        }
+        for s in ["ถถ", "ถถถส", "พน", ".พน", "?พ.พ", "ยฟเำ", "ใ."]
+        {
+            assert!(!thai_shorthand(s), "{s:?}");
+        }
+        assert_eq!(thai_evidence("3โมง"), "โมง");
+        assert_eq!(thai_evidence("5555ส"), "ส");
+        assert_eq!(thai_evidence("100๔"), "100๔");
+        assert_eq!(thai_evidence("ยฟเำ"), "ยฟเำ");
     }
     #[test]
     fn neutral_numbers_and_symbols() {

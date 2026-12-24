@@ -31,7 +31,7 @@ final class KeyTap {
         if type == .flagsChanged {
             let kc = event.getIntegerValueField(.keyboardEventKeycode)
             if kc == 56 || kc == 60 {
-                let down = event.flags.contains(.maskShift); if down { shiftDown[kc] = Date() } else if let start = shiftDown.removeValue(forKey: kc), Date().timeIntervalSince(start) <= 0.25 { let now = Date(); let limit = (store.settings["undoShiftTapMs"] as? Double ?? 400) / 1000; if let last = lastShift, now.timeIntervalSince(last) <= limit { let ua = tracker.handle(.undo); dbg("shift-undo -> \(ua == .pass ? "pass" : "revert")"); if case .revert(let n, let text, let lang) = ua { inject(proxy, delete: n, text: text); select(lang) }; lastShift = nil } else { lastShift = now } }
+                let down = event.flags.contains(.maskShift); if down { shiftDown[kc] = Date() } else if let start = shiftDown.removeValue(forKey: kc), Date().timeIntervalSince(start) <= 0.4 { let now = Date(); let limit = (store.settings["undoShiftTapMs"] as? Double ?? 800) / 1000; if let last = lastShift, now.timeIntervalSince(last) <= limit { let ua = tracker.handle(.undo); dbg("shift-undo -> \(ua == .pass ? "pass" : "revert")"); if case .revert(let n, let text, let lang) = ua { inject(proxy, delete: n, text: text); select(lang) }; lastShift = nil } else { lastShift = now } }
             }
             return Unmanaged.passUnretained(event)
         }
@@ -54,11 +54,36 @@ final class KeyTap {
         if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) { _ = tracker.handle(.reset); return Unmanaged.passUnretained(event) }
         let key: Key
         switch kc { case 49: key = .space; case 48: key = .tab; case 36,76: key = .returnKey; case 51: key = .backspace; case 53,115,116,117,119,121,123,124,125,126: _ = tracker.handle(.reset); return Unmanaged.passUnretained(event); default:
-            var length = 0; var chars = [UniChar](repeating: 0, count: 16); event.keyboardGetUnicodeString(maxStringLength: 16, actualStringLength: &length, unicodeString: &chars); if length == 0 { _ = tracker.handle(.reset); return Unmanaged.passUnretained(event) }; key = .char(String(utf16CodeUnits: chars, count: length))
+            var length = 0; var chars = [UniChar](repeating: 0, count: 16); event.keyboardGetUnicodeString(maxStringLength: 16, actualStringLength: &length, unicodeString: &chars); if length == 0 { _ = tracker.handle(.reset); return Unmanaged.passUnretained(event) }; key = .char(onScreen(String(utf16CodeUnits: chars, count: length), kc, flags))
         }
         let action = tracker.handle(key)
         if key == .backspace || key == .space { dbg("key \(key == .space ? "space" : "backspace") -> \(action == .pass ? "pass" : "act")") }
         switch action { case .pass: return Unmanaged.passUnretained(event); case .replace(let n, let text, let lang), .revert(let n, let text, let lang): dbg("\(action == .replace(delete: n, insert: text, switchTo: lang) ? "replace" : "revert") del=\(n) ins=\(text.unicodeScalars.count) to=\(lang)"); inject(proxy, delete: n, text: text); select(lang); return nil }
+    }
+    /// Right after a layout switch an event can still carry the old layout's character while the app in front
+    /// already types with the new one. Correct exactly that case; text that matches neither layout is left alone.
+    private func onScreen(_ text: String, _ keyCode: Int64, _ flags: CGEventFlags) -> String {
+        let id = currentID(), thai = "com.apple.keylayout.Thai"
+        let others = id == thai ? ["com.apple.keylayout.ABC", "com.apple.keylayout.US"] : [thai]
+        guard let now = translate(keyCode, flags, id), now != text, others.contains(where: { translate(keyCode, flags, $0) == text }) else { return text }
+        return now
+    }
+    private var layouts: [String: Data] = [:]
+    private func translate(_ keyCode: Int64, _ flags: CGEventFlags, _ id: String) -> String? {
+        if layouts[id] == nil {
+            let list = TISCreateInputSourceList([kTISPropertyInputSourceID as String: id] as CFDictionary, true)?.takeRetainedValue() as NSArray?
+            guard let source = list?.firstObject, let ptr = TISGetInputSourceProperty(source as! TISInputSource, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+            layouts[id] = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+        }
+        var modifiers = 0
+        if flags.contains(.maskShift) { modifiers |= shiftKey }
+        if flags.contains(.maskAlphaShift) { modifiers |= alphaLock }
+        var dead: UInt32 = 0, length = 0, chars = [UniChar](repeating: 0, count: 8)
+        let status = layouts[id]!.withUnsafeBytes { raw in
+            UCKeyTranslate(raw.bindMemory(to: UCKeyboardLayout.self).baseAddress!, UInt16(keyCode), UInt16(kUCKeyActionDown), UInt32(modifiers >> 8) & 0xFF,
+                           UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 8, &length, &chars)
+        }
+        return status == noErr && length > 0 ? String(utf16CodeUnits: chars, count: length) : nil
     }
     private let systemWide = AXUIElementCreateSystemWide()
     private func selectionLength() -> Int {   // selected text in the focused field; 30 ms cap so the tap never stalls

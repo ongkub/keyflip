@@ -56,6 +56,22 @@ def is_file_extension(run):
     return any(ext == rest or (len(run) >= 4 and ext.startswith(rest)) for ext in FILE_EXTENSIONS)
 
 
+# Same list as KEEP_WORDS in core/src/detect.rs (keep them in sync).
+KEEP_WORDS = ("vdo", "เฟส")
+THAI_ABBREVIATION = re.compile(r"(?:[ก-ฮ]{1,4}\.)+[ก-ฮ]{0,3}")
+
+
+def thai_shorthand(s):
+    """Correct Thai that looks like wrong-layout English: ถถถ (555) and dotted abbreviations (พน. รพ. ก.ค.)."""
+    return (len(s) >= 3 and set(s) == {"ถ"}) or bool(THAI_ABBREVIATION.fullmatch(s))
+
+
+def thai_evidence(run):
+    """The part of a Thai run to judge: "โมง" for "3โมง". See thai_evidence in core/src/detect.rs."""
+    rest = "".join(c for c in run if c not in string.digits)
+    return run if all(c in "๐๑๒๓๔๕๖๗๘๙฿" for c in rest) else rest
+
+
 class Detector:
     _MODEL_CACHE = {}
 
@@ -99,19 +115,22 @@ class Detector:
             return "keep", 0.0
         if source == "en" and is_file_extension(s):
             return "keep", 0.0  # ".pdf" after Thai text is a file name, not Thai typed on ABC
+        evidence = thai_evidence(s) if source == "th" else s
+        if evidence.lower() in KEEP_WORDS or (source == "th" and thai_shorthand(s)):
+            return "keep", 0.0
         max_check_len = self.config.get("max_check_len")
         if not complete and max_check_len is not None and len(s) > max_check_len:
             return "keep", 0.0
         target = "en" if source == "th" else "th"
-        candidate = to_english(s) if source == "th" else to_thai(s)
+        candidate = to_english(evidence) if source == "th" else to_thai(s)
         score = (self.lms[target].logprob(candidate.lower() if target == "en" else candidate, complete=complete) -
-                 self.lms[source].logprob(s.lower() if source == "en" else s, complete=complete)) / max(1, len(s))
+                 self.lms[source].logprob(s.lower() if source == "en" else evidence, complete=complete)) / max(1, len(evidence))
         threshold = self.config["final_threshold"] if complete else self.config["threshold"]
         if prev_lang == target:
             threshold -= self.config["ctx_delta"]
         elif prev_lang == source:
             threshold += self.config["ctx_delta"]
-        thai_side = s if source == "th" else candidate
+        thai_side = evidence if source == "th" else candidate
         if not thai_orthography_ok(thai_side):
             if source == "th":
                 if self.config.get("orthography_auto", True):

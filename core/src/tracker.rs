@@ -11,10 +11,7 @@ use crate::{
 };
 use regex::Regex;
 use serde::Serialize;
-use std::{
-    collections::{BTreeSet, HashMap},
-    sync::OnceLock,
-};
+use std::{collections::BTreeSet, sync::OnceLock};
 
 pub trait Decider {
     fn decide(&self, run: &str, prev: Option<Lang>, complete: bool) -> Decision;
@@ -75,8 +72,8 @@ pub enum Action {
     },
 }
 /// JSON uses an `event` discriminator (`runEnded`, `converted`, `reverted`).
-/// Conversion/reversion `kind` is the Swift trigger (`typing`, `space`,
-/// `backspace`, `shift`); language values are `th`, `en`, or `neutral`.
+/// Conversion/reversion `kind` is the trigger (`typing`, `space`, `shift`; logs from
+/// before Backspace became a plain delete also contain `backspace`); language values are `th`, `en`, or `neutral`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum TrackerEvent {
@@ -105,11 +102,14 @@ pub enum TrackerEvent {
 struct UndoRecord {
     source: Lang,
     target: Lang,
+    /// What the conversion inserted; anything after it in `current_run` was typed later.
+    converted: String,
     current_run: String,
+    /// Everything typed after the word (delimiters and following words), kept by an undo.
     suffix: String,
-    active: bool,
-    fresh: bool,
 }
+/// Undo stays available while the user types on, up to this much text after the word.
+const MAX_UNDO_SUFFIX: usize = 40;
 
 pub struct RunTracker<D: Decider> {
     decider: D,
@@ -120,7 +120,6 @@ pub struct RunTracker<D: Decider> {
     checked_stopped: bool,
     undo_record: Option<UndoRecord>,
     never: BTreeSet<String>,
-    backspace_undos: HashMap<String, usize>,
     events: Vec<TrackerEvent>,
 }
 fn lang(text: &str) -> Option<Lang> {
@@ -161,7 +160,6 @@ impl<D: Decider> RunTracker<D> {
             prev: None,
             checked_stopped: false,
             undo_record: None,
-            backspace_undos: HashMap::new(),
             events: Vec::new(),
         }
     }
@@ -171,13 +169,12 @@ impl<D: Decider> RunTracker<D> {
     pub fn never(&self) -> &BTreeSet<String> {
         &self.never
     }
-    /// Replace the persisted never-list; Backspace undo counters remain intact.
+    /// Replace the persisted never-list.
     pub fn set_never(&mut self, never: BTreeSet<String>) {
         self.never = never;
     }
     pub fn clear_never(&mut self) {
         self.never.clear();
-        self.backspace_undos.clear();
     }
     pub fn take_events(&mut self) -> Vec<TrackerEvent> {
         std::mem::take(&mut self.events)
@@ -229,27 +226,30 @@ impl<D: Decider> RunTracker<D> {
                 Action::Pass
             }
             Key::Undo => {
-                if let Some(u) = self.undo_record.clone().filter(|u| u.active) {
+                if let Some(u) = self.undo_record.take() {
                     self.revert("shift", u)
                 } else {
                     Action::Pass
                 }
             }
             Key::Backspace => {
-                if let Some(u) = self.undo_record.clone().filter(|u| u.active && u.fresh) {
-                    return self.revert("backspace", u);
-                }
-                if self.run.is_empty() {
+                // Always a plain delete: people press it to fix a typo, not to undo.
+                let had_run = self.run.pop().is_some();
+                self.checked_stopped = false;
+                if !had_run {
                     self.prev = None;
-                    self.undo_record = None;
-                    self.checked_stopped = false;
-                } else {
-                    self.run.pop();
-                    if let Some(u) = &mut self.undo_record {
+                }
+                if let Some(u) = &mut self.undo_record {
+                    if u.suffix.pop().is_none() {
                         u.current_run = self.run.clone();
-                        u.fresh = false;
+                    } else if u.suffix.is_empty() {
+                        // Back at the end of the converted word: continue it.
+                        self.run = u.current_run.clone();
+                        self.checked_stopped = true;
                     }
-                    self.checked_stopped = false;
+                    if u.current_run.is_empty() {
+                        self.undo_record = None;
+                    }
                 }
                 Action::Pass
             }
@@ -261,8 +261,12 @@ impl<D: Decider> RunTracker<D> {
             }
             Key::Space | Key::Tab => {
                 let suffix = if key == Key::Space { " " } else { "\t" };
-                if self.undo_record.as_ref().is_some_and(|u| u.active) && !self.run.is_empty() {
-                    self.undo_record.as_mut().unwrap().suffix.push_str(suffix);
+                let word_open = self
+                    .undo_record
+                    .as_ref()
+                    .is_some_and(|u| u.suffix.is_empty());
+                self.extend_suffix(suffix);
+                if word_open {
                     let language = lang(&self.run);
                     self.emit_ended(language);
                     if let Some(l) = language {
@@ -271,11 +275,6 @@ impl<D: Decider> RunTracker<D> {
                     self.run.clear();
                     self.checked_stopped = false;
                     return Action::Pass;
-                }
-                if self.run.is_empty() {
-                    if let Some(u) = &mut self.undo_record {
-                        u.active = false;
-                    }
                 }
                 if !self.should_skip(true) {
                     let d = self.decider.decide(&self.run, self.prev, true);
@@ -301,10 +300,9 @@ impl<D: Decider> RunTracker<D> {
                         self.undo_record = Some(UndoRecord {
                             source,
                             target: d.target,
+                            converted: d.candidate.clone(),
                             current_run: d.candidate,
                             suffix: suffix.into(),
-                            active: true,
-                            fresh: true,
                         });
                         self.run.clear();
                         // The run is empty: the next word must be checked from scratch. (This was `true`, so a
@@ -329,17 +327,10 @@ impl<D: Decider> RunTracker<D> {
                     self.checked_stopped = false;
                     return Action::Pass;
                 }
-                if let Some(u) = &mut self.undo_record {
-                    u.fresh = false;
-                    if self.run.is_empty() {
-                        self.undo_record = None;
-                    }
-                }
                 self.run.push_str(&s);
-                if let Some(u) = &mut self.undo_record {
-                    if u.active {
-                        u.current_run = self.run.clone();
-                    }
+                match &mut self.undo_record {
+                    Some(u) if u.suffix.is_empty() => u.current_run = self.run.clone(),
+                    _ => self.extend_suffix(&s),
                 }
                 if self.should_skip(false) {
                     return Action::Pass;
@@ -365,10 +356,9 @@ impl<D: Decider> RunTracker<D> {
                     self.undo_record = Some(UndoRecord {
                         source,
                         target: d.target,
+                        converted: d.candidate.clone(),
                         current_run: d.candidate.clone(),
                         suffix: String::new(),
-                        active: true,
-                        fresh: true,
                     });
                     self.run = d.candidate.clone();
                     self.prev = Some(d.target);
@@ -383,15 +373,29 @@ impl<D: Decider> RunTracker<D> {
             }
         }
     }
+    /// Text typed after the converted word. Tab may have moved to another field, so
+    /// nothing typed after it can be undone; nor can a word that is far behind.
+    fn extend_suffix(&mut self, text: &str) {
+        if let Some(u) = &mut self.undo_record {
+            if u.suffix.ends_with('\t') || u.suffix.chars().count() >= MAX_UNDO_SUFFIX {
+                self.undo_record = None;
+            } else {
+                u.suffix.push_str(text);
+            }
+        }
+    }
     fn revert(&mut self, kind: &str, u: UndoRecord) -> Action {
-        let back = self.mapper.convert(&u.current_run, u.source);
+        // Keys typed before the layout switch took effect are already in the source layout.
+        let back = match u.current_run.strip_prefix(&u.converted) {
+            Some(rest) if lang(rest) == Some(u.source) => {
+                self.mapper.convert(&u.converted, u.source) + rest
+            }
+            _ => self.mapper.convert(&u.current_run, u.source),
+        };
         let shown = u.current_run.clone() + &u.suffix;
-        if kind == "backspace" {
-            *self.backspace_undos.entry(back.clone()).or_default() += 1;
-        }
-        if kind != "backspace" || self.backspace_undos.get(&back).copied().unwrap_or(0) >= 2 {
-            self.never.insert(back.clone());
-        }
+        self.never.insert(back.clone());
+        // With more words after it, the user has gone on in the current layout: stay there.
+        let typed_on = !u.suffix.trim().is_empty();
         self.events.push(TrackerEvent::Reverted {
             kind: kind.into(),
             from: u.target,
@@ -399,7 +403,13 @@ impl<D: Decider> RunTracker<D> {
             word: u.current_run,
             result: back.clone(),
         });
-        self.undo_record = None;
+        if typed_on {
+            return Action::Revert {
+                delete: self.count(&shown),
+                insert: back + &u.suffix,
+                switch_to: u.target,
+            };
+        }
         self.prev = Some(u.source);
         if u.suffix.is_empty() {
             self.run = back.clone();

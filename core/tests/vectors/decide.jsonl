@@ -12444,12 +12444,12 @@
 {"run":"2026-11-10","prev":"th","complete":true,"convert":false,"score":0.0,"candidate":"/จ/ุขๅๅขๅจ","target":"th"}
 {"run":"2026-11-10","prev":"en","complete":false,"convert":false,"score":0.0,"candidate":"/จ/ุขๅๅขๅจ","target":"th"}
 {"run":"2026-11-10","prev":"en","complete":true,"convert":false,"score":0.0,"candidate":"/จ/ุขๅๅขๅจ","target":"th"}
-{"run":"12 บาท","prev":null,"complete":false,"convert":true,"score":7.234657,"candidate":"12 [km","target":"en"}
-{"run":"12 บาท","prev":null,"complete":true,"convert":true,"score":6.815278,"candidate":"12 [km","target":"en"}
-{"run":"12 บาท","prev":"th","complete":false,"convert":true,"score":7.234657,"candidate":"12 [km","target":"en"}
-{"run":"12 บาท","prev":"th","complete":true,"convert":true,"score":6.815278,"candidate":"12 [km","target":"en"}
-{"run":"12 บาท","prev":"en","complete":false,"convert":true,"score":7.234657,"candidate":"12 [km","target":"en"}
-{"run":"12 บาท","prev":"en","complete":true,"convert":true,"score":6.815278,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":null,"complete":false,"convert":false,"score":-3.388653,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":null,"complete":true,"convert":false,"score":-4.017722,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":"th","complete":false,"convert":false,"score":-3.388653,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":"th","complete":true,"convert":false,"score":-4.017722,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":"en","complete":false,"convert":false,"score":-3.388653,"candidate":"12 [km","target":"en"}
+{"run":"12 บาท","prev":"en","complete":true,"convert":false,"score":-4.017722,"candidate":"12 [km","target":"en"}
 {"run":"้","prev":null,"complete":false,"convert":false,"score":34.12084,"candidate":"h","target":"en"}
 {"run":"้","prev":null,"complete":true,"convert":false,"score":29.705579,"candidate":"h","target":"en"}
 {"run":"้","prev":"th","complete":false,"convert":false,"score":34.12084,"candidate":"h","target":"en"}

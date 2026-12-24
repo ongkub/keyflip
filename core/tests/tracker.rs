@@ -86,15 +86,65 @@ fn swift_01_typing_conversion_stops_checks() {
     assert_eq!(f.len(), 4);
 }
 #[test]
-fn swift_02_backspace_undo_and_stopped_checks() {
+fn backspace_only_deletes_and_never_teaches() {
+    let f = Fake::converting();
+    let mut t = tracker(&f);
+    for _ in 0..3 {
+        t.handle(Key::Reset);
+        type_text(&mut t, "vpkd");
+        assert_eq!(t.handle(Key::Backspace), Action::Pass);
+        assert_eq!(t.handle(Key::Backspace), Action::Pass);
+    }
+    assert!(t.never().is_empty());
+    assert_eq!(t.handle(Key::Undo), revert(2, "vp", Lang::En));
+}
+#[test]
+fn deleting_the_whole_word_ends_undo() {
     let f = Fake::converting();
     let mut t = tracker(&f);
     type_text(&mut t, "vpkd");
-    assert_eq!(t.handle(Key::Backspace), revert(4, "vpkd", Lang::En));
-    assert!(!t.never().contains("vpkd"));
-    let n = f.len();
-    t.handle(Key::Char("v".into()));
-    assert_eq!(f.len(), n);
+    for _ in 0..4 {
+        t.handle(Key::Backspace);
+    }
+    assert_eq!(t.handle(Key::Undo), Action::Pass);
+}
+#[test]
+fn undo_after_following_words_keeps_them_and_the_layout() {
+    let f = Fake::converting();
+    let mut t = tracker(&f);
+    type_text(&mut t, "vpkd");
+    t.handle(Key::Space);
+    type_text(&mut t, "กข");
+    t.handle(Key::Space);
+    t.handle(Key::Backspace);
+    assert_eq!(t.handle(Key::Undo), revert(7, "vpkd กข", Lang::Th));
+    assert_eq!(t.handle(Key::Undo), Action::Pass);
+}
+#[test]
+fn undo_after_deleting_back_into_the_word() {
+    let f = Fake::converting();
+    let mut t = tracker(&f);
+    type_text(&mut t, "vpkd");
+    t.handle(Key::Space);
+    t.handle(Key::Backspace);
+    type_text(&mut t, "ไ");
+    assert_eq!(t.handle(Key::Undo), revert(5, "vpkdw", Lang::En));
+}
+#[test]
+fn undo_keeps_keys_typed_before_the_layout_switched() {
+    let f = Fake::converting();
+    let mut t = tracker(&f);
+    type_text(&mut t, "vpkdo-h");
+    assert_eq!(t.handle(Key::Undo), revert(7, "vpkdo-h", Lang::En));
+}
+#[test]
+fn undo_expires_far_behind_the_cursor() {
+    let f = Fake::converting();
+    let mut t = tracker(&f);
+    type_text(&mut t, "vpkd");
+    t.handle(Key::Space);
+    type_text(&mut t, &"ก".repeat(45));
+    assert_eq!(t.handle(Key::Undo), Action::Pass);
 }
 #[test]
 fn swift_03_complete_conversion_and_shift_undo() {
@@ -237,15 +287,6 @@ fn swift_15_undo_typing_conversion_after_space() {
     assert_eq!(t.handle(Key::Undo), revert(5, "vpkd ", Lang::En));
 }
 #[test]
-fn swift_16_typing_after_space_expires_undo() {
-    let f = Fake::converting();
-    let mut t = tracker(&f);
-    type_text(&mut t, "vpkd");
-    t.handle(Key::Space);
-    type_text(&mut t, "ก");
-    assert_eq!(t.handle(Key::Undo), Action::Pass);
-}
-#[test]
 fn swift_17_event_words() {
     let f = Fake::converting();
     let mut t = tracker(&f);
@@ -293,17 +334,6 @@ fn swift_19_next_word_checked_after_undo_ended_run() {
     assert_eq!(f.calls.borrow().last().unwrap().0, "x");
 }
 #[test]
-fn swift_20_second_backspace_undo_blocks() {
-    let f = Fake::converting();
-    let mut t = tracker(&f);
-    for _ in 0..2 {
-        t.handle(Key::Reset);
-        type_text(&mut t, "vpkd");
-        t.handle(Key::Backspace);
-    }
-    assert!(t.never().contains("vpkd"));
-}
-#[test]
 fn swift_21_shift_undo_blocks_immediately() {
     let f = Fake::converting();
     let mut t = tracker(&f);
@@ -312,21 +342,12 @@ fn swift_21_shift_undo_blocks_immediately() {
     assert!(t.never().contains("vpkd"));
 }
 #[test]
-fn swift_22_clear_never_also_clears_backspace_counts() {
+fn swift_22_clear_never() {
     let f = Fake::converting();
     let mut t = tracker(&f);
     type_text(&mut t, "vpkd");
     t.handle(Key::Undo);
     t.clear_never();
-    assert!(t.never().is_empty());
-    type_text(&mut t, "x");
-    t.handle(Key::Reset);
-    type_text(&mut t, "vpkd");
-    t.handle(Key::Backspace);
-    t.clear_never();
-    t.handle(Key::Reset);
-    type_text(&mut t, "vpkd");
-    t.handle(Key::Backspace);
     assert!(t.never().is_empty());
 }
 #[test]
@@ -352,12 +373,13 @@ fn complete_cap_and_never_prefix_divergence() {
     assert_eq!(f.calls.borrow().last().unwrap().0, "abd");
 }
 #[test]
-fn tab_suffix_fresh_backspace_and_double_delimiter_expiration() {
+fn tab_suffix_undo_and_expiration_after_tab() {
     let f = Fake::converting();
     let mut t = tracker(&f);
     type_text(&mut t, "vpkd");
     t.handle(Key::Tab);
-    assert_eq!(t.handle(Key::Backspace), revert(5, "vpkd\t", Lang::En));
+    assert_eq!(t.handle(Key::Undo), revert(5, "vpkd\t", Lang::En));
+    t.clear_never();
     t.handle(Key::Reset);
     type_text(&mut t, "vpkd");
     t.handle(Key::Tab);

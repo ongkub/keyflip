@@ -7,6 +7,7 @@ let plain: [Character: Int] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"
 let shifted: [Character: Character] = ["!":"1","@":"2","#":"3","$":"4","%":"5","^":"6","&":"7","*":"8","(":"9",")":"0","_":"-","+":"=","{":"[","}":"]",":":";","\"":"'","<":",",">":".","?":"/","|":"\\","~":"`"]
 let src = CGEventSource(stateID: .hidSystemState)
 var textEditPID: pid_t = 0
+let pace = Int(ProcessInfo.processInfo.environment["KFPACE"] ?? "") ?? 45   // ms between keys (45 = very fast, 120 = normal)
 func frontOK() -> Bool { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" }
 func pause(_ ms: Int) { RunLoop.main.run(until: Date().addingTimeInterval(Double(ms) / 1000)) }  // keep TIS/notifications live
 func key(_ code: Int, shift: Bool = false, cmd: Bool = false) {
@@ -15,7 +16,7 @@ func key(_ code: Int, shift: Bool = false, cmd: Bool = false) {
     if shift { modifier(56, down: true) }
     for down in [true, false] { let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: down)!; e.flags = flags; e.post(tap: .cghidEventTap); pause(15) }
     if shift { modifier(56, down: false) }
-    pause(45)
+    pause(pace)
 }
 func modifier(_ code: Int, down: Bool) { let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: down)!; e.type = .flagsChanged; e.flags = down ? .maskShift : []; e.post(tap: .cghidEventTap); pause(20) }
 func type(_ s: String) {
@@ -23,6 +24,7 @@ func type(_ s: String) {
     while i < s.endIndex {
         if s[i...].hasPrefix("<BS>") { key(51); i = s.index(i, offsetBy: 4); continue }
         if s[i...].hasPrefix("<SHIFT2>") { for _ in 0..<2 { modifier(56, down: true); pause(40); modifier(56, down: false); pause(80) }; pause(150); i = s.index(i, offsetBy: 8); continue }
+        if s[i...].hasPrefix("<SLOWSHIFT2>") { for _ in 0..<2 { modifier(56, down: true); pause(260); modifier(56, down: false); pause(200) }; pause(150); i = s.index(i, offsetBy: 12); continue }  // relaxed human double tap
         let c = s[i]
         if let k = plain[c] { key(k) } else if let base = shifted[c], let k = plain[base] { key(k, shift: true) }
         else if c.isUppercase, let k = plain[Character(c.lowercased())] { key(k, shift: true) } else { print("no key for", c); exit(2) }
@@ -51,9 +53,12 @@ let cases: [(String, String, String, String, String)] = [   // name, layout, key
     ("C short Thai word", "com.apple.keylayout.ABC", "l;ylfu ", "สวัสดี ", "com.apple.keylayout.Thai"),
     ("F correct Thai stays", "com.apple.keylayout.Thai", "l;ylfu8iy[ ", "สวัสดีครับ ", "com.apple.keylayout.Thai"),
     ("G correct English stays", "com.apple.keylayout.ABC", "hello world ", "hello world ", "com.apple.keylayout.ABC"),
-    ("E backspace undo", "com.apple.keylayout.ABC", "vpkd<BS>", "vpkd", "com.apple.keylayout.ABC"),
+    ("E backspace only deletes", "com.apple.keylayout.ABC", "vpkd<BS>", "อยา", "com.apple.keylayout.Thai"),
     ("D shift-shift undo after more typing", "com.apple.keylayout.ABC", "wxdbo-hk;<SHIFT2>", "wxdbo-hk;", "com.apple.keylayout.ABC"),
+    ("H slow shift-shift undo", "com.apple.keylayout.ABC", "8iy[z,<SLOWSHIFT2>", "8iy[z,", "com.apple.keylayout.ABC"),
+    ("I shift-shift undo after the next word", "com.apple.keylayout.ABC", "rihv, wx<SHIFT2>", "rihv, ไป", "com.apple.keylayout.Thai"),
 ]
+// Undo teaches the app the word: every undo case uses its own word, and never.txt must be cleared between runs.
 var fails = 0
 let only = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
 for (name, layout, keys, want, wantLayout) in cases where only.isEmpty || only.contains(name.first!) {

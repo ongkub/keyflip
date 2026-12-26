@@ -25,6 +25,11 @@ Recorded on a real Mac with `app/tools/kfdemo.swift` driving each app with physi
 `assets/demo/keyflip-demo.th.vtt`. Re-record when the app's behaviour changes visibly; never record windows that
 show private content (crop to the typing area and check every clip before committing).
 
+## Install video (Mac)
+A real recording of 2026-11-13, except step 5: the permission page of macOS 27.3 is drawn (`app/tools/install-video/permission.html`), because
+macOS lets no tool press those buttons and a recording would show somebody's own app list. `app/tools/install-video/build.sh` puts it in.
+Change `assets/install/install-mac.th.vtt` and the length on the poster together with the video.
+
 ## Deploy (keyflip.sparkth.io)
 Run as root on the VPS (Hostinger Web console), pinned to a pushed commit:
 `REF=<40-char sha>; curl -fsSL https://raw.githubusercontent.com/ongkub/keyflip/$REF/site/deploy/deploy-site.sh | KEYFLIP_REF=$REF bash 2>&1 | tee /root/keyflip-site-deploy.log`

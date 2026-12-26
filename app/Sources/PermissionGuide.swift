@@ -109,7 +109,7 @@ final class PermissionGuide {
         if step != .partial, Permission.partial { return show(.partial) }
         if front.bundleIdentifier == Self.settingsID {
             guard let frame = Self.window(of: front.processIdentifier) else { return }
-            if Permission.newPage, !panel.isVisible || settings == nil { Permission.ask() }      // so that the + menu still offers KeyFlip
+            if Permission.newPage, settings == nil { Permission.ask() }      // so that the + menu offers KeyFlip. Once: the user may be in the middle of adding it
             if frame != settings, let screen = NSScreen.screens.max(by: { Self.area($0.frame, frame) < Self.area($1.frame, frame) }) {
                 settings = frame                                        // only when Settings moved: the user may put the card elsewhere
                 panel.setFrameOrigin(Self.place(panel.frame.size, beside: frame, in: screen.visibleFrame))

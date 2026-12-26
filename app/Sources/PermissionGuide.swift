@@ -15,9 +15,18 @@ enum Permission {
     static func ask() { _ = check(ask: true) }
     private static func check(ask: Bool) -> Bool {
         var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: ask]
-        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = kAXTrustedCheckTargetAllApplications }
+        if newPage, let (key, all) = allApps { options[key as String] = all }
         return AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
+    /// kAXTrustedCheckOptionTargetBundleIdentifier and kAXTrustedCheckTargetAllApplications, looked up by name: an older Xcode, such as
+    /// the one of GitHub Actions, does not know them and could not build KeyFlip.
+    static let allApps: (key: CFString, all: CFString)? = {
+        func constant(_ name: String) -> CFString? {
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)?.assumingMemoryBound(to: Unmanaged<CFString>.self).pointee.takeUnretainedValue()       // -2: RTLD_DEFAULT
+        }
+        guard let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"), let all = constant("kAXTrustedCheckTargetAllApplications") else { return nil }
+        return (key, all)
+    }()
     static func openSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
 }
 

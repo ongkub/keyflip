@@ -79,6 +79,7 @@ check("first update from a version that did not note its build", step(installed,
 check("update: the old entry has to go", step(installed, "a", "b", true) == .again)
 check("same build, switch turned off by the user", step(installed, "a", "a", true) == .allow)
 check("opened from Downloads: move it first, whatever else", step(temporary, nil, "a", false) == .move && step(temporary, "a", "b", true) == .move)
+check("macOS 27.3 can be asked about all apps at once", !Permission.newPage || Permission.allApps != nil)
 check("the hash of a running build can be read", (PermissionStep.thisBuild?.count ?? 0) == 40)
 
 let screen = NSRect(x: 0, y: 0, width: 1440, height: 870), card = NSSize(width: 320, height: 330)

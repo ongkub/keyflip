@@ -15,7 +15,7 @@
 `app/Sources/PermissionGuide.swift` · การ์ดอยู่ข้างการตั้งค่าระบบจนกว่าจะได้สิทธิ์: `allow` เปิดครั้งแรก, `again` หลังอัปเดต
 (macOS ผูกสิทธิ์กับ cdhash ของรุ่นนั้น จึงจดไว้ใน `settings.json` ช่อง `trustedBuild`), `move` เมื่อเปิดจาก Downloads, `partial` เมื่อได้สิทธิ์แค่บางแอป
 macOS 27.3 เปลี่ยนหน้านี้เป็น System & App Protection Override: ไม่มีสวิตช์ ลากแอปไปวางไม่ได้ (ลองแล้ว 2026-12-26) ต้องกด + เอง
-ชื่อปุ่มในการ์ดคัดจาก `SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable` · ต้อง build ด้วย SDK 27.3 ขึ้นไป
+ชื่อปุ่มในการ์ดคัดจาก `SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable`
 ลองดูโดยไม่กระทบสิทธิ์ของ KeyFlip ที่ใช้อยู่: `bash app/tools/guidedemo.sh allow|again|partial|move` หรือวาดเป็นภาพ `bash app/tools/guidedemo.sh pictures <โฟลเดอร์>`
 
 ## ทดสอบพิมพ์จริง (สำหรับนักพัฒนา)

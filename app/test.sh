@@ -18,5 +18,6 @@ swiftc -module-cache-path "$ROOT/app/build/module-cache" -swift-version 5 \
   -import-objc-header "$ROOT/core/include/keyflip.h" -I "$ROOT/core/include" \
   "$ROOT/app/Sources/Core.swift" "$ROOT/app/Sources/EngineBridge.swift" "$ROOT/app/Sources/PermissionGuide.swift" "$ROOT/app/build/main.swift" \
   -L "$ROOT/target/release" -lkeyflip_core "${NATIVE_FLAGS[@]}" -o "$ROOT/app/build/engine-smoke"
+codesign --force --sign - "$ROOT/app/build/engine-smoke"   # Intel linkers do not sign; a test reads the signature, which KeyFlip itself always has
 cd "$ROOT"
 app/build/engine-smoke

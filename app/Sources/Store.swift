@@ -17,6 +17,8 @@ final class Store {
         let neverURL = root.appendingPathComponent("never.txt"); if let text = try? String(contentsOf: neverURL, encoding: .utf8) { never = Set(text.split(whereSeparator: \.isNewline).map(String.init)) }
         if let data = try? Data(contentsOf: root.appendingPathComponent("stats.json")), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Int]] { stats = obj }
     }
+    /// KeyFlip has seen words on this Mac, so it had the Accessibility permission before.
+    var usedBefore: Bool { stats.values.contains { $0.keys.contains { $0.hasPrefix("runs_") } } }
     func saveSettings() { if let data = try? JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: root.appendingPathComponent("settings.json"), options: .atomic) } }
     func clearNever() { never.removeAll(); try? Data().write(to: root.appendingPathComponent("never.txt")) }
     func addNever(_ word: String) { guard !word.isEmpty, never.insert(word).inserted else { return }; let url = root.appendingPathComponent("never.txt"); if let h = try? FileHandle(forWritingTo: url) { try? h.seekToEnd(); try? h.write(contentsOf: Data((word + "\n").utf8)); try? h.close() } else { try? Data((word + "\n").utf8).write(to: url) } }

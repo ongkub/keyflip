@@ -72,5 +72,25 @@ var oversizedReport = baseReport
 oversizedReport["test_padding"] = String(repeating: "x", count: 20_000)
 check("report JSON size limit enforced", (try? ReportBuilder.jsonData(oversizedReport)) == nil)
 
+func step(_ path: String, _ trusted: String?, _ this: String?, _ used: Bool) -> PermissionStep { .decide(bundlePath: path, trustedBuild: trusted, thisBuild: this, usedBefore: used) }
+let installed = "/Applications/KeyFlipAuto.app", temporary = "/private/var/folders/ab/T/AppTranslocation/11-22/d/KeyFlipAuto.app"
+check("first start: turn the switch on", step(installed, nil, "a", false) == .allow)
+check("first update from a version that did not note its build", step(installed, nil, "b", true) == .again)
+check("update: the old entry has to go", step(installed, "a", "b", true) == .again)
+check("same build, switch turned off by the user", step(installed, "a", "a", true) == .allow)
+check("opened from Downloads: move it first, whatever else", step(temporary, nil, "a", false) == .move && step(temporary, "a", "b", true) == .move)
+check("the hash of a running build can be read", (PermissionStep.thisBuild?.count ?? 0) == 40)
+
+let screen = NSRect(x: 0, y: 0, width: 1440, height: 870), card = NSSize(width: 320, height: 330)
+func beside(_ window: NSRect, _ visible: NSRect = screen) -> NSRect { NSRect(origin: PermissionGuide.place(card, beside: window, in: visible), size: card) }
+let middle = NSRect(x: 360, y: 150, width: 715, height: 640)
+check("card stands right of Settings, tops in line", beside(middle).minX == 1087 && beside(middle).maxY == 790)
+check("no room on the right: left of it", beside(middle.offsetBy(dx: 300, dy: 0)).maxX == 648)
+let wide = NSRect(x: 100, y: 0, width: 1300, height: 860)
+check("no room at all: over the sidebar, never over the switches", beside(wide).minX == 0 && beside(wide).maxX < wide.midX)
+check("low and high windows: the card stays on the screen", screen.contains(beside(middle.offsetBy(dx: 0, dy: -500))) && screen.contains(beside(middle.offsetBy(dx: 0, dy: 400))))
+let second = NSRect(x: -1920, y: -200, width: 1920, height: 1055)
+check("second screen left of the first", second.contains(beside(NSRect(x: -1500, y: 0, width: 715, height: 640), second)))
+
 print("\(failures == 0 ? "All cases passed" : "\(failures) failed")")
 exit(failures == 0 ? 0 : 1)

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var clearItem: NSMenuItem!
     private var trustedTimer: Timer?
     private var reportWindow: ReportWindowController?
+    private lazy var guide = PermissionGuide { [weak self] in self?.openSettings() }
     private var storedNever: Set<String> = []
     private var isTrusted = false
     private var engineReady = false
@@ -60,7 +61,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let resource = Bundle.main.resourceURL ?? URL(fileURLWithPath: "."); let personal = store.models(bundleResources: resource).path.contains("Application Support"); modelInfo.title = personal ? "โมเดล: ส่วนตัว" : "โมเดล: ทั่วไป"
     }
     private func storeCounts(_ day: String) -> (Int,Int,Int) { let u = store.root.appendingPathComponent("stats.json"); guard let data = try? Data(contentsOf: u), let all = try? JSONSerialization.jsonObject(with: data) as? [String:[String:Int]], let x = all[day] else { return (0,0,0) }; return ((x["runs_th"] ?? 0)+(x["runs_en"] ?? 0)+(x["runs_neutral"] ?? 0), (x["auto_typing"] ?? 0)+(x["auto_space"] ?? 0), (x["undo_backspace"] ?? 0)+(x["undo_shift"] ?? 0)) }
-    private func askTrust() { let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary); if trusted { isTrusted = true; trustedTimer?.invalidate(); _ = tap.install(); refreshStatusTitle() } else { trustedTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in guard let self, AXIsProcessTrusted() else { return }; self.isTrusted = true; _ = self.tap.install(); self.refreshStatusTitle(); self.trustedTimer?.invalidate() } } }
+    private func askTrust() {
+        guard !AXIsProcessTrusted() else { return trusted() }
+        let step = permissionStep
+        // macOS asks and puts KeyFlip in the list. Not after an update (it is in the list) and not for a copy that has to move first.
+        if step == .allow { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
+        guide.show(step)
+        trustedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in if AXIsProcessTrusted() { self?.trusted() } }
+    }
+    private func trusted() {
+        trustedTimer?.invalidate(); isTrusted = true; _ = tap.install(); refreshStatusTitle(); guide.done()
+        if let build = PermissionStep.thisBuild, store.settings["trustedBuild"] as? String != build { store.settings["trustedBuild"] = build; store.saveSettings() }
+    }
+    private var permissionStep: PermissionStep {
+        .decide(bundlePath: Bundle.main.bundlePath, trustedBuild: store.settings["trustedBuild"] as? String, thisBuild: PermissionStep.thisBuild, usedBefore: store.usedBefore)
+    }
     private func refreshStatusTitle() { status.button?.title = isTrusted && engineReady ? "ก⇄A" : "ก⇄A ⚠" }
     private func record(_ event: TrackerEvent) {
         switch event {
@@ -112,7 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         reportWindow = ReportWindowController(store: store, model: kind); reportWindow?.showWindow()
     }
     @objc private func openData() { NSWorkspace.shared.open(store.root) }
-    @objc private func openPrivacy() { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
+    @objc private func openPrivacy() {
+        if isTrusted { return openSettings() }
+        let step = permissionStep; guide.show(step); if step != .move { openSettings() }
+    }
+    private func openSettings() { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
     @objc private func quit() { store.flush(); NSApp.terminate(nil) }
     @objc private func appChanged() { _ = tracker.handle(.reset) }
     @objc private func inputChanged() { tap.sourceChangedByUser() }

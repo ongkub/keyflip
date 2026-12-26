@@ -16,7 +16,7 @@ JSON
 cp "$ROOT/app/Tests/CoreTests.swift" "$ROOT/app/build/main.swift"
 swiftc -module-cache-path "$ROOT/app/build/module-cache" -swift-version 5 \
   -import-objc-header "$ROOT/core/include/keyflip.h" -I "$ROOT/core/include" \
-  "$ROOT/app/Sources/Core.swift" "$ROOT/app/Sources/EngineBridge.swift" "$ROOT/app/build/main.swift" \
+  "$ROOT/app/Sources/Core.swift" "$ROOT/app/Sources/EngineBridge.swift" "$ROOT/app/Sources/PermissionGuide.swift" "$ROOT/app/build/main.swift" \
   -L "$ROOT/target/release" -lkeyflip_core "${NATIVE_FLAGS[@]}" -o "$ROOT/app/build/engine-smoke"
 cd "$ROOT"
 app/build/engine-smoke

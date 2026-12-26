@@ -11,6 +11,11 @@
 ## สร้างไฟล์ zip สำหรับเผยแพร่
 รัน `bash app/package.sh` เพื่อสร้าง `dist/KeyFlip-macOS-beta-<version>.zip` สำหรับ macOS ทั้ง Apple Silicon และ Intel
 
+## การ์ดนำทางเปิดสิทธิ์
+`app/Sources/PermissionGuide.swift` · การ์ดอยู่ข้างการตั้งค่าระบบจนกว่าจะได้สิทธิ์ มี 3 แบบ: `allow` เปิดครั้งแรก, `again` หลังอัปเดต
+(macOS ผูกสิทธิ์กับ cdhash ของรุ่นนั้น จึงจดไว้ใน `settings.json` ช่อง `trustedBuild`), `move` เมื่อเปิดจาก Downloads
+ลองดูโดยไม่กระทบสิทธิ์ของ KeyFlip ที่ใช้อยู่: `bash app/tools/guidedemo.sh allow|again|move` หรือวาดเป็นภาพ `bash app/tools/guidedemo.sh pictures <โฟลเดอร์>`
+
 ## ทดสอบพิมพ์จริง (สำหรับนักพัฒนา)
 `app/tools/kftest.swift` กดปุ่มจริง (keycode) ลง TextEdit แล้วอ่านข้อความกลับมาเทียบ 9 เคส: แปลงไทย/อังกฤษ,
 คำที่ถูกต้องไม่ถูกแตะ, Backspace ลบทีละตัว, ย้อนด้วย Shift สองครั้ง. ต้องรันจากโปรแกรมที่มีสิทธิ์ Accessibility และควร

@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var clearItem: NSMenuItem!
     private var trustedTimer: Timer?
     private var reportWindow: ReportWindowController?
-    private lazy var guide = PermissionGuide { [weak self] in self?.openSettings() }
+    private let guide = PermissionGuide()
     private var storedNever: Set<String> = []
     private var isTrusted = false
     private var engineReady = false
@@ -62,12 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private func storeCounts(_ day: String) -> (Int,Int,Int) { let u = store.root.appendingPathComponent("stats.json"); guard let data = try? Data(contentsOf: u), let all = try? JSONSerialization.jsonObject(with: data) as? [String:[String:Int]], let x = all[day] else { return (0,0,0) }; return ((x["runs_th"] ?? 0)+(x["runs_en"] ?? 0)+(x["runs_neutral"] ?? 0), (x["auto_typing"] ?? 0)+(x["auto_space"] ?? 0), (x["undo_backspace"] ?? 0)+(x["undo_shift"] ?? 0)) }
     private func askTrust() {
-        guard !AXIsProcessTrusted() else { return trusted() }
-        let step = permissionStep
-        // macOS asks and puts KeyFlip in the list. Not after an update (it is in the list) and not for a copy that has to move first.
-        if step == .allow { _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
-        guide.show(step)
-        trustedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in if AXIsProcessTrusted() { self?.trusted() } }
+        guard !Permission.granted else { return trusted() }
+        guide.show(permissionStep)
+        trustedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in if Permission.granted { self?.trusted() } }
     }
     private func trusted() {
         trustedTimer?.invalidate(); isTrusted = true; _ = tap.install(); refreshStatusTitle(); guide.done()
@@ -128,10 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func openData() { NSWorkspace.shared.open(store.root) }
     @objc private func openPrivacy() {
-        if isTrusted { return openSettings() }
-        let step = permissionStep; guide.show(step); if step != .move { openSettings() }
+        if !isTrusted { let step = permissionStep; guide.show(step); if step == .move { return } }
+        Permission.openSettings()
     }
-    private func openSettings() { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
     @objc private func quit() { store.flush(); NSApp.terminate(nil) }
     @objc private func appChanged() { _ = tracker.handle(.reset) }
     @objc private func inputChanged() { tap.sourceChangedByUser() }

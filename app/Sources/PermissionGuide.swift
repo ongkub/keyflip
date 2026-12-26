@@ -1,11 +1,32 @@
 import AppKit
+import ApplicationServices
 import Security
+
+/// The permission to read and change what is typed in every app. macOS 27.3 renamed its page from Accessibility to "System & App
+/// Protection Override", took the switches away and lets people allow single apps only, which is not enough for KeyFlip.
+enum Permission {
+    /// The page without switches: apps are added with + and nothing can be dropped into the list.
+    static var newPage: Bool { if #available(macOS 27.3, *) { return true } else { return false } }
+    static var granted: Bool { check(ask: false) }
+    /// Allowed for some apps only: the user pressed "Choose Apps".
+    static var partial: Bool { newPage && AXIsProcessTrusted() && !granted }
+    /// Until 27.2 macOS shows its question and puts KeyFlip in the list. Since 27.3 it shows nothing, but for a short while the
+    /// + menu offers KeyFlip under "Recently Requested".
+    static func ask() { _ = check(ask: true) }
+    private static func check(ask: Bool) -> Bool {
+        var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: ask]
+        if #available(macOS 27.3, *) { options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = kAXTrustedCheckTargetAllApplications }
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+    static func openSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
+}
 
 /// What the user has to do before KeyFlip may read and fix what they type.
 enum PermissionStep: String {
-    case move    // macOS runs a copy opened from Downloads from a temporary folder: a permission given there is lost
-    case allow   // turn the switch on
-    case again   // macOS remembers one exact build. After an update the old entry is still there, looks on and does nothing
+    case move     // macOS runs a copy opened from Downloads from a temporary folder: a permission given there is lost
+    case allow    // give the permission
+    case again    // macOS remembers one exact build. After an update the old entry is still there, looks fine and does nothing
+    case partial  // 27.3: allowed for some apps, not for all
 
     /// trustedBuild: the build that last had the permission. usedBefore: it has worked on this Mac (0.3.2 and older did not note the build).
     static func decide(bundlePath: String, trustedBuild: String?, thisBuild: String?, usedBefore: Bool) -> PermissionStep {
@@ -29,18 +50,17 @@ enum PermissionStep: String {
 /// (A card beside Settings with the app's icon to drag: idea from cybopal/PauliBot, Apache-2.0. The code is our own.)
 final class PermissionGuide {
     static let settingsID = "com.apple.systempreferences"
-    private let openSettings: () -> Void
     private var panel: NSPanel?
     private var timer: Timer?
     private var settings: NSRect?      // where the Settings window was last seen
     private var step = PermissionStep.allow
 
-    init(openSettings: @escaping () -> Void) { self.openSettings = openSettings }
-
     func show(_ step: PermissionStep) {
+        let place = panel?.frame
         close()
         self.step = step
-        let card = PermissionCard(step: step, openSettings: openSettings)
+        if step == .allow || (step != .move && Permission.newPage) { Permission.ask() }
+        let card = PermissionCard(step: step, newPage: Permission.newPage)
         let panel = GuidePanel(contentRect: NSRect(origin: .zero, size: card.fittingSize),
                                styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "เปิดสิทธิ์ให้ KeyFlip"
@@ -57,7 +77,7 @@ final class PermissionGuide {
         panel.contentView = card
         panel.onClose = { [weak self] in self?.close() }
         self.panel = panel
-        if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+        if let place { panel.setFrameOrigin(NSPoint(x: place.minX, y: place.maxY - panel.frame.height)) } else if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.maxX - panel.frame.width - 24, y: visible.midY - panel.frame.height / 2))
         }
         panel.orderFrontRegardless()
@@ -86,8 +106,10 @@ final class PermissionGuide {
     /// Stay beside Settings. Out of the way while the user does something else, back as soon as Settings is.
     private func follow() {
         guard let panel, let front = NSWorkspace.shared.frontmostApplication else { return }
+        if step != .partial, Permission.partial { return show(.partial) }
         if front.bundleIdentifier == Self.settingsID {
             guard let frame = Self.window(of: front.processIdentifier) else { return }
+            if Permission.newPage, !panel.isVisible || settings == nil { Permission.ask() }      // so that the + menu still offers KeyFlip
             if frame != settings, let screen = NSScreen.screens.max(by: { Self.area($0.frame, frame) < Self.area($1.frame, frame) }) {
                 settings = frame                                        // only when Settings moved: the user may put the card elsewhere
                 panel.setFrameOrigin(Self.place(panel.frame.size, beside: frame, in: screen.visibleFrame))
@@ -127,36 +149,47 @@ private final class GuidePanel: NSPanel {
 // ---------------------------------------------------------------- what is on the card
 final class PermissionCard: NSVisualEffectView {
     private static let width: CGFloat = 320
-    private var openSettings: () -> Void = {}
     static var appName: String { (FileManager.default.displayName(atPath: Bundle.main.bundlePath) as NSString).deletingPathExtension }
 
-    convenience init(step: PermissionStep, openSettings: @escaping () -> Void) {
-        let name = Self.appName
-        var views: [NSView]
+    /// thai: System Settings is in Thai. The words in quotes are the ones on its buttons (macOS 27.3).
+    convenience init(step: PermissionStep, newPage: Bool, thai: Bool = Locale.preferredLanguages.first?.hasPrefix("th") ?? false) {
+        let name = Self.appName, old = "คลิก \(name) ในรายการ แล้วกดปุ่ม − ด้านล่าง"
+        var views: [NSView], steps: [String]
         switch step {
         case .move:
-            views = [Self.heading("ย้าย KeyFlip ก่อนเปิดสิทธิ์"),
-                     Self.text("ตอนนี้ macOS เปิด KeyFlip จากโฟลเดอร์ชั่วคราว ถ้าให้สิทธิ์ตอนนี้ ครั้งหน้าสิทธิ์จะหาย"),
-                     Self.numbered(1, "คลิก ก⇄A บนแถบเมนู แล้วเลือก “ออก”"),
-                     Self.numbered(2, "ลาก \(name) ไปไว้ในโฟลเดอร์ Applications (แอปพลิเคชัน)"),
-                     Self.numbered(3, "เปิด \(name) จากโฟลเดอร์นั้น")]
+            views = [Self.heading("ย้าย KeyFlip ก่อนเปิดสิทธิ์"), Self.text("ตอนนี้ macOS เปิด KeyFlip จากโฟลเดอร์ชั่วคราว ถ้าให้สิทธิ์ตอนนี้ ครั้งหน้าสิทธิ์จะหาย")]
+            steps = ["คลิก ก⇄A บนแถบเมนู แล้วเลือก “ออก”", "ลาก \(name) ไปไว้ในโฟลเดอร์ Applications (แอปพลิเคชัน)", "เปิด \(name) จากโฟลเดอร์นั้น"]
         case .allow:
-            views = [Self.heading("เปิดสิทธิ์ให้ KeyFlip"),
-                     Self.text("KeyFlip ต้องใช้สิทธิ์นี้เพื่ออ่านและแก้คำที่พิมพ์ผิดภาษา ทุกอย่างทำในเครื่องคุณ ไม่ส่งออกไปไหน"),
-                     Self.numbered(1, "เปิดการตั้งค่าระบบ"),
-                     Self.numbered(2, "เปิดสวิตช์ของ \(name)"),
-                     Self.text("ไม่เห็นชื่อ? ลากไอคอนนี้ไปวางในรายการ"),
-                     DragTile(name: name)]
+            views = [Self.heading("เปิดสิทธิ์ให้ KeyFlip"), Self.text("KeyFlip ต้องใช้สิทธิ์นี้เพื่ออ่านและแก้คำที่พิมพ์ผิดภาษา ทุกอย่างทำในเครื่องคุณ ไม่ส่งออกไปไหน")]
+            steps = []
         case .again:
-            views = [Self.heading("เปิดสิทธิ์อีกครั้งหลังอัปเดต"),
-                     Self.text("macOS จำสิทธิ์ไว้ให้รุ่นเก่า สวิตช์จึงดูเหมือนเปิดอยู่ แต่ใช้กับรุ่นนี้ไม่ได้"),
-                     Self.numbered(1, "ในการตั้งค่าระบบ คลิก \(name) ในรายการ แล้วกดปุ่ม − ด้านล่าง"),
-                     Self.numbered(2, "ลากไอคอนนี้ไปวางในรายการ แล้วเปิดสวิตช์ ถ้ายังไม่เปิด"),
-                     DragTile(name: name)]
+            views = [Self.heading("เปิดสิทธิ์อีกครั้งหลังอัปเดต"), Self.text("macOS จำสิทธิ์ไว้ให้รุ่นเก่า ในรายการจึงดูเหมือนได้สิทธิ์แล้ว แต่ใช้กับรุ่นนี้ไม่ได้")]
+            steps = [old]
+        case .partial:
+            views = [Self.heading("ได้สิทธิ์แค่บางแอป"), Self.text("KeyFlip ต้องใช้ได้กับทุกแอปที่คุณพิมพ์ ลบออกแล้วเพิ่มใหม่ด้วยปุ่มสีเทา")]
+            steps = [old]
+        }
+        if step != .move, newPage {
+            let t = thai ? ("คำขอล่าสุด", "เลือกแอป…", "แทนที่การปกป้องของระบบ", "เลือกแอป", "ตกลง", "อนุญาตการแทนที่การปกป้องของระบบและแอป")
+                         : ("Recently Requested", "Choose App…", "Override System Protections", "Choose Apps", "OK", "Allow System & App Protection Override")
+            steps += ["กดปุ่ม + ใต้รายการ แล้วเลือก \(name) ใต้ “\(t.0)” ถ้าไม่มี กด “\(t.1)” แล้วหาใน Applications",
+                      "กดปุ่มสีเทา “\(t.2)” (ไม่ใช่ปุ่ม “\(t.3)”)",
+                      "กด “\(t.4)” ทุกข้อ เลื่อนลงให้ครบ แล้วกด “\(t.5)”",
+                      "ใส่รหัสผ่าน Mac"]
+        } else if step == .allow {
+            steps = ["เปิดการตั้งค่าระบบ", "เปิดสวิตช์ของ \(name)"]
+        } else if step != .move {
+            steps.append("ลากไอคอนนี้ไปวางในรายการ แล้วเปิดสวิตช์ ถ้ายังไม่เปิด")
+        }
+        views += steps.enumerated().map { Self.numbered($0.offset + 1, $0.element) }
+        if step != .move, newPage {
+            views.append(Self.text("macOS เตือนข้อความนี้เหมือนกันกับทุกแอป"))
+        } else if step != .move {
+            if step == .allow { views.append(Self.text("ไม่เห็นชื่อ? ลากไอคอนนี้ไปวางในรายการ")) }
+            views.append(DragTile(name: name))
         }
         self.init(views: views)
         guard step != .move else { return }
-        self.openSettings = openSettings
         let button = NSButton(title: "เปิดการตั้งค่าระบบ", target: self, action: #selector(open))
         button.bezelStyle = .rounded; button.controlSize = .large
         stack.addArrangedSubview(button)
@@ -189,7 +222,7 @@ final class PermissionCard: NSVisualEffectView {
         for tile in views where tile is DragTile { tile.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
     }
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
-    @objc private func open() { openSettings() }
+    @objc private func open() { Permission.ask(); Permission.openSettings() }
 
     private static func label(_ s: String, _ font: NSFont, _ color: NSColor = .labelColor, width: CGFloat? = nil) -> NSTextField {
         let l = NSTextField(wrappingLabelWithString: s); l.font = font; l.textColor = color; l.isSelectable = false
@@ -207,7 +240,7 @@ final class PermissionCard: NSVisualEffectView {
     }
 }
 
-/// The app itself, ready to be dragged into the list of System Settings. Works with the first click, without coming to the front.
+/// The app itself, ready to be dragged into the list of System Settings (until macOS 27.2). Works with the first click, without coming to the front.
 private final class DragTile: NSView, NSDraggingSource {
     private let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
     private let name: String
